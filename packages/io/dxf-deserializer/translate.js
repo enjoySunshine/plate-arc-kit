@@ -8,7 +8,7 @@ All code released under MIT license
 */
 const { maths, geometries } = require('@jscad/modeling')
 
-const { instantiatePolygon, instantiateVector } = require('./instantiate')
+const { instantiatePolygon, instantiateVector, ellipseArcPoints } = require('./instantiate')
 
 const { findLayer, getColor, getColorNumber } = require('./helpers')
 
@@ -265,17 +265,35 @@ const translateEllipse = (obj, layers, options) => {
 
   // convert to 2D object
   if (pptz === 0.0 && sptz === 0.0) {
+    const TAU = maths.constants.TAU
     const center = maths.vec2.fromValues(0, 0)
     const mjaxis = maths.vec2.fromValues(sptx, spty)
     const rx = maths.vec2.distance(center, mjaxis)
     const ry = rx * swid
-    const angle = Math.atan2(spty, sptx) // * 180 / Math.PI
-    // FIXME add start and end angle when supported
+    const angle = Math.atan2(spty, sptx)
+    const normalize = (a) => {
+      a = a % TAU
+      return a < 0 ? a + TAU : a
+    }
+    // group 41 is the start parameter, group 42 the end parameter (radians)
+    const start = normalize(obj.ewid !== undefined ? obj.ewid : 0)
+    const end = normalize(obj.bulg !== undefined ? obj.bulg : TAU)
+    let rotation = TAU
+    if (start < end) rotation = end - start
+    if (start > end) rotation = end + (TAU - start)
 
-    let script = `  let ${name} = primitives.ellipse({center: [0, 0, 0], radius: [${rx}, ${ry}], segments: ${res}})
+    let script
+    if (rotation >= TAU - 1e-5) {
+      script = `  let ${name} = primitives.ellipse({center: [0, 0, 0], radius: [${rx}, ${ry}], segments: ${res}})
   let ${name}matrix = maths.mat4.multiply(maths.mat4.create(), maths.mat4.fromTranslation(maths.mat4.create(), [${pptx}, ${ppty}, 0]), maths.mat4.fromZRotation(maths.mat4.create(), ${angle}))
   ${name} = geometries.geom2.transform(${name}matrix, ${name})
 `
+    } else {
+      // a partial ellipse is an open edge of a hole, not a solid sector
+      const points = ellipseArcPoints(obj, res)
+      script = `  let ${name} = geometries.path2.fromPoints({ closed: false }, [${points.map((p) => `[${p[0]}, ${p[1]}]`).join(', ')}])
+`
+    }
     if (color) {
       script += `  ${name} = colors.colorize([${color[0]}, ${color[1]}, ${color[2]}, 1], ${name})\n`
     }

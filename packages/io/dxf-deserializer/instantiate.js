@@ -204,34 +204,85 @@ const instantiateCircle = (obj, layers, options) => {
 }
 
 //
+// determine the parametric definition of the given ellipse object
+// startParam and endParam are in the ellipse parameter space, where 0 is
+// the positive major axis, and increasing values rotate counter clockwise.
+//
+const ellipseParameters = (obj, res) => {
+  const TAU = maths.constants.TAU
+  const pptx = obj.pptx !== undefined ? obj.pptx : 0
+  const ppty = obj.ppty !== undefined ? obj.ppty : 0
+  const sptx = obj.sptx !== undefined ? obj.sptx : 0 // MAJOR axis point (about center point)
+  const spty = obj.spty !== undefined ? obj.spty : 0
+  const swid = obj.swid !== undefined ? obj.swid : 1 // Ratio of minor axis to major axis
+
+  const rx = Math.hypot(sptx, spty)
+  const ry = rx * swid
+  const angle = Math.atan2(spty, sptx)
+
+  const normalize = (a) => {
+    a = a % TAU
+    return a < 0 ? a + TAU : a
+  }
+  // group 41 is the start parameter, group 42 the end parameter (radians)
+  const start = normalize(obj.ewid !== undefined ? obj.ewid : 0)
+  const end = normalize(obj.bulg !== undefined ? obj.bulg : TAU)
+  let rotation = TAU
+  if (start < end) rotation = end - start
+  if (start > end) rotation = end + (TAU - start)
+
+  return { pptx, ppty, rx, ry, angle, start, rotation, segments: res }
+}
+
+//
+// calculate the points of an elliptical arc, starting at startParam and
+// advancing counter clockwise for the given rotation
+//
+const ellipseArcPoints = (obj, res) => {
+  const TAU = maths.constants.TAU
+  const { pptx, ppty, rx, ry, angle, start, rotation } = ellipseParameters(obj, res)
+  if (rx === 0) return []
+
+  const numsteps = Math.max(1, Math.floor(res * (rotation / TAU)))
+  const step = rotation / numsteps
+  const ca = maths.utils.cos(angle)
+  const sa = maths.utils.sin(angle)
+
+  const points = []
+  for (let i = 0; i <= numsteps; i++) {
+    const t = start + step * i
+    const x = rx * maths.utils.cos(t)
+    const y = ry * maths.utils.sin(t)
+    points.push([x * ca - y * sa + pptx, x * sa + y * ca + ppty])
+  }
+  return points
+}
+
+//
 // instantiate the give object (ellipse) into 2D ellipse (or extrude to 3D)
 //
 const instantiateEllipse = (obj, layers, options) => {
   // expected values
-  const pptx = obj.pptx // center point
-  const ppty = obj.ppty
-  const pptz = obj.pptz
-  const sptx = obj.sptx // MAJOR axis point (about center point)
-  const spty = obj.spty
-  const sptz = obj.sptz
-  const swid = obj.swid // Ratio of minor axis to major axis
+  const pptz = obj.pptz !== undefined ? obj.pptz : 0
+  const sptz = obj.sptz !== undefined ? obj.sptz : 0
   // FIXME need to determine resolution from object/layer/variables
   const res = 16
 
   // convert to 2D object
   if (pptz === 0.0 && sptz === 0.0) {
-    const center = maths.vec2.fromValues(0, 0)
-    const mjaxis = maths.vec2.fromValues(sptx, spty)
-    const rx = maths.vec2.distance(center, mjaxis)
-    const ry = rx * swid
-    let angle = Math.atan2(spty, sptx) * 180 / Math.PI
-    if (angle < EPS) angle = 0
-    angle = angle * 0.017453292519943295 // radians
+    const TAU = maths.constants.TAU
+    const { pptx, ppty, rx, ry, angle, rotation } = ellipseParameters(obj, res)
 
-    const cag = primitives.ellipse({ center: [0, 0], radius: [rx, ry], segments: res })
-    const matrix = maths.mat4.fromZRotation(maths.mat4.create(), angle)
-    maths.mat4.multiply(matrix, matrix, maths.mat4.fromTranslation(maths.mat4.create(), [pptx, ppty, 0]))
-    return geometries.geom2.transform(matrix, cag)
+    // a complete rotation is a closed ellipse
+    if (rotation >= TAU - EPS) {
+      const cag = primitives.ellipse({ center: [0, 0], radius: [rx, ry], segments: res })
+      // translate after rotating, so the ellipse is placed at the given center
+      const matrix = maths.mat4.multiply(maths.mat4.create(), maths.mat4.fromTranslation(maths.mat4.create(), [pptx, ppty, 0]), maths.mat4.fromZRotation(maths.mat4.create(), angle))
+      return geometries.geom2.transform(matrix, cag)
+    }
+
+    // a partial rotation is an open elliptical arc, i.e. an edge of a hole
+    return geometries.path2.fromPoints({ closed: false }, ellipseArcPoints(obj, res))
   }
   // convert to 3D object
 }
@@ -497,5 +548,6 @@ const instantiateAsciiDxf = (reader, options) => {
 module.exports = {
   instantiatePolygon,
   instantiateVector,
-  instantiateAsciiDxf
+  instantiateAsciiDxf,
+  ellipseArcPoints
 }

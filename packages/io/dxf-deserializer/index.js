@@ -182,6 +182,8 @@ const handleEntity = (reader, group, value) => {
       obj[getTLA(210)] = 0
       obj[getTLA(220)] = 0
       obj[getTLA(230)] = 1
+      obj[getTLA(41)] = 0 // start parameter, in radians
+      obj[getTLA(42)] = 2 * Math.PI // end parameter, in radians
 
       reader.objstack.push(obj)
       break
